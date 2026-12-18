@@ -1,0 +1,77 @@
+# Shaastra CTF — Dave Synthmort (`genesis`) Writeup
+
+## Overview
+
+We are given a resume PDF (`resume.pdf`) for **Dave Synthmort**, a backend engineer at Cyberdyne Systems Research, containing links to his GitHub profile (`[github.com/Dave-Synthmort](https://github.com/Dave-Synthmort)`) and two open-source projects (`lsm-kv` and `raft-lite`), along with his birth date (`29 Aug 1997`) and a mention of an internal project (`Project TECHCOM`). The goal is to pivot from the resume through his GitHub activity and recover the flag in the format `Shaastra{...}`.
+
+## Reconnaissance
+
+1. Enumerating the `Dave-Synthmort` GitHub profile reveals five public repositories: `lsm-kv`, `raft-lite`, `genesis`, `Dave-Synthmort`, and `scheduler-utils`.
+
+
+2. Searching all five repositories and their full Git histories (including unreachable objects) for `Shaastra{` returns nothing.
+3. Inspecting the files inside `genesis/` uncovers two key files:
+* `genesis/genesis/config.py`: defines `DAY_ZERO = "1997-08-29T02:14:00"`, matching Dave's birth date on the resume (`29 Aug 1997`).
+
+
+* `genesis/genesis/vault.py`: implements a `seal()` / `unseal()` helper using PBKDF2-SHA256 (`SALT = b"genesis/techcom"`, `ROUNDS = 200_000`), a SHA-256 counter keystream, and a truncated HMAC tag. Its docstring specifies:
+* `TECHCOM_RELEASE_KEY` is read from `.env`.
+* The decryption key format is `DDMMYYYY` (`"Same one as always. Yes, I know."`).
+
+
+
+
+
+Based on `DAY_ZERO` and the resume DOB, the decryption key is `29081997`.
+
+## Solution
+
+### Finding the Sealed Blob in Closed PR #1
+
+Checking the GitHub API for issues, pull requests, and public events on `Dave-Synthmort/genesis` turns up a closed, unmerged pull request:
+
+* **PR #1:** `local dev config + settings loader` (`[https://github.com/Dave-Synthmort/genesis/pull/1](https://github.com/Dave-Synthmort/genesis/pull/1)`)
+* Its `local-config` branch was deleted after closing, so it does not appear in a normal `git clone`.
+
+GitHub retains commit patches for closed PRs. Fetching the `.patch` endpoint exposes all three commits in the PR, including the first commit (`7932ddbc2c6a258b5d9d38d05116d9297cb62faf`, *"add local dev config"*), which accidentally committed `.env` before deleting it in commit 2 (*"oops"*):
+
+```bash
+curl -sL https://github.com/Dave-Synthmort/genesis/pull/1.patch
+
+```
+
+Inside the deleted `.env` diff:
+
+```text
+# TECHCOM release key, sealed with genesis.vault.
+# key is the usual (the day it all started).
+TECHCOM_RELEASE_KEY=sealed:1997082902140000d2a6c0de008849eae297b2ef60329a83ba6c300ea10642924b01e9c36f2d7d0376257c897b13a44d203382ae2da68c471d65bdee1e
+
+```
+
+### Decrypting the Flag
+
+Running `genesis.vault` with the `29081997` key and the recovered `sealed:` blob decrypts the flag:
+
+```bash
+python3 -m genesis.vault 29081997 "sealed:1997082902140000d2a6c0de008849eae297b2ef60329a83ba6c300ea10642924b01e9c36f2d7d0376257c897b13a44d203382ae2da68c471d65bdee1e"
+
+```
+
+Output:
+
+```text
+Shaastra{end.of.the.world.secret}
+
+```
+
+## Flag
+
+```text
+Shaastra{end.of.the.world.secret}
+
+```
+
+## Key Takeaway
+
+In GitHub OSINT challenges, secrets are often removed from the main branch or deleted branches—checking closed/unmerged pull requests via the GitHub API and fetching their `.patch` URLs (`.../pull/<id>.patch`) can still expose individual commits made before cleanup.
