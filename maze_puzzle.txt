@@ -1,0 +1,159 @@
+=====================================================================
+ CTF WRITEUP - "Dark Labyrinth" (Blind Maze)
+=====================================================================
+ Event      : Shaastra CTF - Round 2
+ Category   : MISC
+ Author     : SIMHIT
+ Date       : 2026-12-18
+ Service    : nc 34.100.195.217 5002
+ Flag       : Shaastra{y0u_3sc4p3d_th3_gl4d3_n0w_run_m4z3_runn3r}
+=====================================================================
+
+
+1. CHALLENGE OVERVIEW
+---------------------
+Connecting to the service gives this banner:
+
+    You wake up inside a dark labyrinth. Navigate using w/s/a/d.
+    Start. (exits: 1)
+    Move>
+
+We send one of w/s/a/d per prompt (up/down/left/right). The server
+never shows the maze. Each move gets one of these replies:
+
+    "Blocked by a wall."        -> move rejected, we stay where we are
+    "Moved. (exits: N)"         -> move accepted, N = number of open
+                                   sides of the new cell
+
+So this is a blind maze: all we get is local feedback. We have to build
+the map ourselves, find the exit, and read the flag.
+
+
+2. OBSERVATIONS
+---------------
+a) "exits: N" is the number of open sides of the current cell, INCLUDING
+   the side we came from. At the start cell it is 1, so the start is a
+   dead end with a single corridor.
+   Once we have found N open sides of a cell (the one we came from
+   counts as one), the remaining directions must be walls. There is no
+   need to probe them, which saves requests.
+
+b) Wall bumps are harmless. "Blocked by a wall." has no penalty by
+   itself.
+
+c) The server closes the connection in certain situations (found in
+   step 4 below). My first scripts hit EOFError and I thought it was a
+   bug in my code, but it is deliberate server behaviour:
+
+       - "You're trapped!"   -> stepping on a trap cell ends the session
+       - "Exit reached! Flag: ..." -> reaching the exit prints the flag
+                                      and then closes the connection
+
+d) The maze is the same on every connection. After reconnecting, replaying
+   the same keys leads to the same cells, so a dead session can be
+   recovered by replaying the known path.
+
+
+3. APPROACH
+-----------
+Depth-first search with backtracking, using our own coordinates:
+
+   - Start cell is (0,0). Directions: d = (+1,0), a = (-1,0),
+     s = (0,+1), w = (0,-1).
+   - Keep a map cell -> {exits, open sides found, directions tried}.
+   - At each cell, try an untried direction:
+        "Blocked"  -> mark as tried and continue
+        "Moved"    -> go there; if the new cell is already known
+                      (cycle), step straight back; otherwise
+                      recurse deeper
+   - When a cell has no untried directions left (or all N exits are
+     accounted for), backtrack with the opposite key
+     (w<->s, a<->d).
+   - Use an explicit path stack instead of recursion, so there is no
+     Python recursion limit.
+   - If the server drops the connection, reconnect and replay the path
+     stack to return to the current cell. Count how often a specific
+     (cell, direction) probe kills the session, and skip it after 2
+     failures, so trap cells are not retried forever.
+   - Any reply that is neither "Moved" nor "Blocked" is printed in full
+     and searched for a flag pattern.
+
+
+4. WHAT HAPPENED WHEN RUNNING IT
+--------------------------------
+Output of the solver (trimmed):
+
+  [!] disconnected after 36 moves at (12, 11) (reconnect #1).
+      Server said: 'Exit reached! Flag: Shaastra{y0u_3sc4p3d_th3_gl4d3_n0w_run_m4z3_runn3r}'
+  [!] disconnected after 24 moves at (12, 11) (reconnect #2).
+      Server said: 'Exit reached! Flag: Shaastra{y0u_3sc4p3d_th3_gl4d3_n0w_run_m4z3_runn3r}'
+  [!] disconnected after 30 moves at (11, 8)  (reconnect #3).
+      Server said: "You're trapped!"
+  [!] disconnected after 22 moves at (11, 8)  (reconnect #4).
+      Server said: "You're trapped!"
+  [!] disconnected after 29 moves at (12, 5)  (reconnect #5).
+      Server said: "You're trapped!"
+  [!] disconnected after 20 moves at (12, 5)  (reconnect #6).
+      Server said: "You're trapped!"
+
+Reading this:
+
+  * The exit is next to cell (12,11), in my own coordinates (start =
+    (0,0), x grows with 'd', y grows with 's'). The probe from that cell
+    returned "Exit reached! Flag: ...", and then the server closed the
+    connection. My script only treated this as a disconnect and
+    reconnected, but the disconnect message already contained the flag.
+
+  * Two other cells, one next to (11,8) and one next to (12,5), are
+    trap cells. Stepping on them prints "You're trapped!" and the server
+    closes the connection. My script skipped them after two failed
+    probes, which is exactly the intended fallback.
+
+  * The final KeyboardInterrupt in the traceback is just me pressing
+    Ctrl-C after the flag was already on screen.
+
+The path-replay-after-reconnect worked every time. That confirms the
+maze is static between connections.
+
+
+5. SOLUTION SCRIPT (core idea)
+------------------------------
+Full script: solve_maze.py (pwntools, iterative DFS, auto-reconnect).
+
+    OPP   = {"w":"s","s":"w","a":"d","d":"a"}
+    DELTA = {"w":(0,-1),"s":(0,1),"a":(-1,0),"d":(1,0)}
+
+    loop:
+        cell = info[pos]
+        if all exits of this cell are known: nothing to probe
+        pick an untried key k for this cell
+        if none:  backtrack (send OPP[path.pop()]) and continue
+        resp = send(k)
+        if "Blocked" in resp:       continue
+        if "Moved"   in resp:       move; if cell already known, step back
+        else:                       print resp (flag / trap / win)
+        on EOF: reconnect, replay `path`, retry (skip probe after 2 kills)
+
+An improvement for next time: treat any server message that contains
+"Flag:" as success even if it arrives together with an EOF, and
+print it immediately instead of routing it through the reconnect logic.
+
+
+6. LESSONS LEARNED
+------------------
+  - Log whatever the server says before it closes the connection. Here
+    the "error" (EOFError) carried the flag and the trap hint.
+  - "exits: N" is a useful oracle in a blind maze; it tells you when to
+    stop probing a cell.
+  - Hidden state on the server side (trap cells, move counts) can show
+    up as disconnects. Make the solver reconnect and remember bad
+    probes instead of crashing.
+  - Check whether the maze is deterministic across connections. It was,
+    and that made replay-based recovery possible.
+
+
+7. FLAG
+-------
+    Shaastra{y0u_3sc4p3d_th3_gl4d3_n0w_run_m4z3_runn3r}
+
+=====================================================================
