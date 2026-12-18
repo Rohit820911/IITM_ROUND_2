@@ -1,0 +1,64 @@
+Quorum: Shamir Secret Sharing with Nonzero Coefficients
+Author: SIMHIT
+Event: Shaastra CTF
+Category: Cryptography
+Flag: Shaastra{never.zero.is.never.random.c58e}
+Challenge Overview
+We are given four files:
+• quorum.py: a “3-of-5” Shamir secret sharing tool over GF(2^8) (AES polynomial 0x11B).
+• vault.enc: an AES-GCM encrypted vault (12-byte nonce, 16-byte tag, 112-byte ciphertext).
+• shares_kabir.csv and shares_meera.csv: one share per hour for 1080 hours, from custodians x=5 and x=2 respectively.
+The goal is to recover the 32-byte vault key and decrypt the vault to get the flag.
+Reading the Source
+The key is shared one byte at a time. For each key byte, deal() builds a degree-2 polynomial:
+coeffs = [byte] + [1 + secrets.randbelow(255) for _ in range(THRESHOLD - 1)]
+The changelog gives the important context:
+• v1.1: shares are re-dealt every hour with fresh randomness, but the vault key stays the same.
+• v1.2: an audit fix so that every deal truly needs three shares.
+The v1.2 fix is the line above: 1 + randbelow(255) produces values in 1..255, so the random coefficients are never zero. A zero coefficient would drop the polynomial’s degree and let fewer than three shares open it, which is what the audit found.
+The Problem
+With only two custodians’ shares, a single hour is not enough to recover anything. Each byte gives two equations in three unknowns (k, a1, a2), and every possible k still has a valid solution.
+But we have 1080 hours of share pairs, and the secret byte k is the same in every hour.
+The Vulnerability
+For a fixed key byte k and one hour, the two shares give a linear system over GF(2^8):
+s2 = k + a1*2 + a2*4
+s5 = k + a1*5 + a2*25
+Subtracting k (XOR in GF(2^8)) leaves two equations in two unknowns:
+a1*2 + a2*4  = s2 ^ k
+a1*5 + a2*25 = s5 ^ k
+This has a unique solution (a1, a2) for any guess of k. The key insight is that the real coefficients are guaranteed nonzero. So:
+• For the correct k, every hour yields a1 != 0 and a2 != 0.
+• For a wrong k, the solved (a1, a2) behave like random field elements. Each hour has roughly a 2/256 chance of producing a zero. Across 1080 hours, a wrong guess is almost certain to hit a zero somewhere and is eliminated.
+The “fix” meant to strengthen the scheme leaks which key byte is wrong, because zero is a forbidden coefficient value. In short: never zero is never random.
+Solution
+For each of the 32 key bytes:
+1.  Try all 256 candidates for k.
+2.  For each hour, solve the 2x2 system over GF(2^8) using the determinant and ginv.
+3.  Discard k if any hour gives a1 == 0 or a2 == 0.
+Exactly one candidate survived for every byte position.
+A = [[xb, gmul(xb, xb)], [xa, gmul(xa, xa)]]   # xb=2, xa=5
+det = gmul(A[0][0], A[1][1]) ^ gmul(A[0][1], A[1][0])
+di = ginv(det)
+
+def solve(u, v):
+    a1 = gmul(di, gmul(u, A[1][1]) ^ gmul(A[0][1], v))
+    a2 = gmul(di, gmul(A[0][0], v) ^ gmul(A[1][0], u))
+    return a1, a2
+
+for i in range(32):
+    for k in range(256):
+        if all(0 not in solve(M[h][i] ^ k, K[h][i] ^ k) for h in K):
+            key.append(k)
+Recovered Key
+26974403911edd1dd5a2bbbe529716838a31412a8ecc058df622e15d4d327a23
+Decrypting vault.enc with unseal() (AES-GCM) prints:
+PRIZE VAULT // release code
+code: Shaastra{never.zero.is.never.random.c58e}
+Change the code after the ceremony.
+Flag
+Shaastra{never.zero.is.never.random.c58e}
+Takeaways
+• Shamir’s scheme is information-theoretically secure only when the coefficients are uniform over the whole field, including zero. Excluding zero leaks information.
+• Re-dealing shares while keeping the same secret gives an attacker many independent samples of the same secret. Any small bias in the randomness can then be amplified into full recovery.
+• The correct fix is secrets.randbelow(256) for the coefficients, and to rotate the secret itself whenever shares are re-dealt.
+Writeup by SIMHIT.
