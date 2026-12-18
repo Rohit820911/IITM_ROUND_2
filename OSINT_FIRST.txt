@@ -1,0 +1,78 @@
+Here is a clean writeup for the challenge:
+
+---
+
+# Shaastra CTF 2025 — Git Challenge Writeup
+
+## Overview
+
+We are given a directory (`gitquestion`) containing a single visible file (`msg.txt`) and a `.git/` repository. The goal is to recover the flag in the format `Shaastra{...}`.
+
+## Reconnaissance
+
+Checking the current working tree with `grep -rn "Shaastra{" .` returns nothing, which indicates the flag is not in the current file state and is likely hidden inside the Git history or another branch.
+
+## Solution
+
+To inspect all branches, commits, and diffs at once, we run:
+
+```bash
+git log --all -p --stat
+
+```
+
+Walking through the output reveals the flag split into three parts:
+
+### Part 1 — Deleted content in `msg.txt`
+
+In the **seventh commit** (`90336447b9f0a9973c7a6a642d4aa0bfef1dc278`), `msg.txt` was updated to add the beginning of the flag (before being removed in the eighth commit):
+
+```diff
+-Here is the flag for you:
++Here is the flag for you: Shaastra{m@
+
+```
+
+**Part 1:** `Shaastra{m@`
+
+### Part 2 — Hidden in the Commit Author
+
+The **fourth commit** (`5f1fc3655e07e2844f63f34623cec417301bc118`) leaves a hint in `msg.txt`:
+
+```text
++This Commit helps you find 2nd part of flag
+
+```
+
+Checking the metadata of that commit shows an unusual author name:
+
+```text
+Author: ster_!n <ster--n@gitworld.example>
+
+```
+
+**Part 2:** `ster_!n`
+
+### Part 3 — Separate Branch (`side`)
+
+At the top of the `--all` log, there is a separate branch named `side` (commit `f1d52f5f93d684a9a53b4dfea609deb81d719fbf`) that adds a new file, `flag.txt`:
+
+```diff
++And here is the last part: _g1t_commit}
+
+```
+
+**Part 3:** `_g1t_commit}`
+
+## Flag
+
+Combining all three parts gives the final flag:
+
+```text
+Shaastra{m@ster_!n_g1t_commit}
+
+```
+
+## Key Takeaway
+
+In Git-based CTF challenges, `git log --all -p` is a quick way to catch three common hiding spots at once: removed lines in past diffs, modified commit metadata (author/email/message), and unmerged side branches.
