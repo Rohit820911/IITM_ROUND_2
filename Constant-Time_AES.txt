@@ -1,0 +1,63 @@
+Two for two! Here is the flag:
+
+```text
+Shaastra{no.inverse.no.nonlinearity.no.secret.a6d3}
+
+```
+
+Here is the updated writeup section for **Challenge 2** that you can append to your submission document (make sure line 82 of `~/HACKING/ROUND_2/C2/solve.py` is updated to `vault.txt.enc` before you push to GitHub):
+
+---
+
+## Challenge 2: Constant-Time AES (`ctaes.py` / `memo.txt` / `memo.txt.enc` / `vault.txt.enc`)
+
+### Files Provided
+
+* `ctaes.py` — Custom "constant-time" AES-128 ECB implementation with the $\text{GF}(2^8)$ multiplicative inverse removed from the S-box.
+
+
+* `memo.txt` & `memo.txt.enc` — Known plaintext/ciphertext pair.
+
+
+* `vault.txt.enc` — Target encrypted file containing the flag.
+
+
+
+### Vulnerability & Approach
+
+1. **Complete Linearity Over $\text{GF}(2)$:** Removing the $\text{GF}(2^8)$ inversion from the S-box left only an affine transform (`x ^ rotl(x,1) ^ rotl(x,2) ^ rotl(x,3) ^ rotl(x,4) ^ 0x63`). Since `sub_bytes`, `shift_rows`, `mix_columns`, and `add_round_key` are all affine over $\text{GF}(2)$, the entire 10-round cipher simplifies to:
+
+
+
+$$E_K(P) = A \cdot P \oplus B \cdot K \oplus C$$
+
+
+
+where $A$ and $B$ are $128 \times 128$ bit matrices and $C = E_0(0)$.
+2. **Known-Plaintext Key Recovery:** Using the first 16-byte block of `memo.txt` ($P_0$) and `memo.txt.enc` ($CT_0$), we solve the linear system:
+
+$$B \cdot K = CT_0 \oplus A \cdot P_0 \oplus C$$
+
+
+
+via Gaussian elimination over $\text{GF}(2)$ in `solve.py`.
+3. **Decryption:** Using the recovered key (`76bba2c68c5ad5edb0aa0eef76413e46`), we decrypt `vault.txt.enc` with `ctaes.decrypt_ecb`.
+
+### Result
+
+Running `solve.py` recovered the key `76bba2c68c5ad5edb0aa0eef76413e46`. Decrypting `vault.txt.enc` yielded:
+
+```text
+PRIVATE // prize vault release code
+code: Shaastra{no.inverse.no.nonlinearity.no.secret.a6d3}
+do not forward.
+
+```
+
+### Flag
+
+`Shaastra{no.inverse.no.nonlinearity.no.secret.a6d3}`
+
+---
+
+Drop the next challenge whenever you're ready!
