@@ -1,0 +1,105 @@
+# Shaastra CTF — `scan_mania` Writeup
+
+## Overview
+
+We are given `diskkkk.zip`, which extracts to a disk image (`diskkkk.img`) containing a Linux ext4 partition. The goal is to inspect the filesystem and recover the flag in the format `Shaastra{...}`.
+
+## Extraction & Mounting
+
+Unzipping the archive and inspecting the image shows a DOS/MBR boot sector with a Linux partition:
+
+```bash
+unzip diskkkk.zip
+file diskkkk.img
+binwalk -e diskkkk.img
+
+```
+
+This extracts `Linux_partition.0` (an ext4 filesystem). Mounting it read-only reveals four directories: `Desktop`, `Documents`, `Music`, and `Pictures`:
+
+```bash
+mkdir -p mnt
+sudo mount -o ro,loop Linux_partition.0 mnt
+ls -laR mnt
+
+```
+
+Several files inside `Desktop` and `Pictures` (`adder.exe`, `flag`, and `window.png`) are owned by `root` with `750` permissions, so we copy them out with `sudo` and change ownership to our user.
+
+## Reconnaissance
+
+Running `file` on everything reveals that both files in `Pictures/` are actually **HEIF/HEIC images** rather than PNG or raw data:
+
+```text
+mnt/Pictures/flag:       ISO Media, HEIF Image HEVC Main or Main Still Picture Profile
+mnt/Pictures/window.png: ISO Media, HEIF Image HEVC Main or Main Still Picture Profile
+
+```
+
+The other files (`notasecret.sh`, `funnyspeech.txt`, `my diary.txt`, `oishimono ga tabetayi.txt`, `a.out`, `adder.exe`, and the MP3) are decoys.
+
+## Solution
+
+### Part 1 — Multi-layer Base64 in EXIF Metadata (`window.png`)
+
+Inspecting the metadata of `window.heic` with `exiftool` reveals a suspicious `Owner Name` field:
+
+```text
+Owner Name : Vm14U1MySXlSa2RpUm14VllXdEtjVmxzVmxwTk1WcHlXa2MxYUZJd01UUlVNR2h2WVcxU05rMUVhejA9
+
+```
+
+Decoding it repeatedly with Base64 in Python yields the first half of the flag on the 5th pass:
+
+```python
+import base64
+
+s = "Vm14U1MySXlSa2RpUm14VllXdEtjVmxzVmxwTk1WcHlXa2MxYUZJd01UUlVNR2h2WVcxU05rMUVhejA9"
+for i in range(10):
+    try:
+        s = base64.b64decode(s).decode()
+        print(i, s)
+    except Exception as e:
+        print("stop", e)
+        break
+
+```
+
+Output:
+
+```text
+0 VmxSS2IyRkdiRmxVYWtKcVlsVlpNMVpyWkc1aFIwMTRUMGhvYW1SNk1Eaz0=
+1 VlRKb2FGbFlUakJqYlVZM1ZrZG5hR014T0hoamR6MDk=
+2 VTJoaFlYTjBjbUY3VkdnaGMxOHhjdz09
+3 U2hhYXN0cmF7VGghc18xcw==
+4 Shaastra{Th!s_1s
+
+```
+
+**Part 1:** `Shaastra{Th!s_1s`
+
+### Part 2 — Handwritten Text Inside HEIC Image (`flag`)
+
+Converting `flag.heic` to a standard PNG so it can be viewed:
+
+```bash
+heif-convert flag.heic flag_view.png
+
+```
+
+Opening `flag_view.png` shows the second half of the flag handwritten on paper: `_the_fl@g}`.
+
+**Part 2:** `_the_fl@g}`
+
+## Flag
+
+Combining both parts gives the final flag:
+
+```text
+Shaastra{Th!s_1s_the_fl@g}
+
+```
+
+## Key Takeaway
+
+Always run `file` and `exiftool` on suspicious files regardless of their extension—misnamed HEIF images and multi-encoded EXIF fields are common CTF hiding spots.
