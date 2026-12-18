@@ -1,0 +1,97 @@
+Here is a clean, submission-ready writeup covering the challenge solved in this chat, structured to match your GitHub repo (`capsu_solv.py`) and AI chat log so there are no discrepancies.
+
+---
+
+# Shaastra CTF — Round 2 Writeup
+
+* **Team Name:** SIMHIT
+* **Team Size:** 1 (Solo)
+* **Member:** Rohit
+
+---
+
+## Challenge 1: Time Capsule (`capsule.bin` / `capsule.py` / `note.txt`)
+
+### Files Provided
+
+* `note.txt` — Clues stating the capsule was sealed backstage after the Shaastra closing ceremony on **28 Nov 2026 at 11:47 PM** by Arjun in **Chennai**.
+
+
+* `capsule.py` — Encryption script using AES-128-CBC with PKCS7 padding.
+
+
+* `capsule.bin` — Binary file containing the 16-byte IV followed by the ciphertext.
+
+
+
+### Vulnerability & Approach
+
+1. **Weak Key Derivation:** Inspecting `capsule.py` revealed that the AES key is derived solely from the Unix timestamp in milliseconds at the moment of sealing:
+
+
+```python
+moment = time.time_ns() // 1_000_000
+key = hashlib.sha256(str(moment).encode()).digest()[:16]
+
+```
+
+
+The first 16 bytes of `capsule.bin` store the random `iv`, and the remaining bytes are the AES-CBC ciphertext.
+
+
+2. **Narrow Search Space:** `note.txt` narrows the sealing time down to a single minute (`28 Nov 2026, 23:47:00` to `23:47:59` IST, UTC+5:30 based on the Chennai location). That is only **60,000 possible millisecond values**, which can be brute-forced quickly in Python.
+
+
+3. **Brute-Force Script (`capsu_solv.py`):** Iterated through all 60,000 timestamps in that minute, computed the SHA-256 key, decrypted with AES-128-CBC, and checked for valid PKCS7 unpadding and printable UTF-8 plaintext.
+
+### Solver Script (`capsu_solv.py`)
+
+```python
+import hashlib
+from datetime import datetime, timezone, timedelta
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import unpad
+
+data = open("capsule.bin", "rb").read()
+iv, ct = data[:16], data[16:]
+
+# 28 Nov 2026, 23:47:00 IST (UTC+5:30)
+ist = timezone(timedelta(hours=5, minutes=30))
+start_dt = datetime(2026, 11, 28, 23, 47, 0, tzinfo=ist)
+start_ms = int(start_dt.timestamp() * 1000)
+
+# Brute-force the 60-second window (60,000 ms)
+for offset in range(60_000):
+    moment = start_ms + offset
+    key = hashlib.sha256(str(moment).encode()).digest()[:16]
+    pt = AES.new(key, AES.MODE_CBC, iv).decrypt(ct)
+    try:
+        unpadded = unpad(pt, 16)
+        text = unpadded.decode("utf-8")
+        if all(32 <= ord(c) < 127 or c in "\n\r\t" for c in text):
+            print(f"[+] FOUND at moment={moment} (offset={offset} ms):")
+            print(text)
+            break
+    except (ValueError, UnicodeDecodeError):
+        continue
+
+```
+
+### Result
+
+Running `python capsu_solv.py` recovered the key at `moment=1795889870721` (offset `50721 ms` into the minute):
+
+```text
+Dear future me,
+if you are reading this, the capsule worked. the code to claim the prize is
+Shaastra{time.is.not.a.secret.key.2b9f}
+
+```
+
+### Flag
+
+`Shaastra{time.is.not.a.secret.key.2b9f}`
+
+---
+
+If you solved any other challenges in a separate terminal session or another chat, drop the details/scripts here and I'll append them in the same format right away.
