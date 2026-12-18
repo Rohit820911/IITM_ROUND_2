@@ -1,0 +1,65 @@
+I solved this challenge by reversing the encryption logic instead of brute-forcing the flag.
+
+## **1. Understanding the files**
+
+There were three files:
+
+- `README.md` — Challenge description.
+- `befunge.py` — Python interpreter for Befunge-93.
+- `torsion.bf` — Actual flag checker.
+
+Befunge is a programming language where instructions execute in two dimensions using `>`, `<`, `^` and `v` to change direction.
+
+## **2. Extracting the encrypted flag**
+
+I noticed these two suspicious strings inside `torsion.bf`:
+
+```
+AJMFMOAMLMAEDGNHBACOFPPBKMJCENFJ
+MMENLGNMMBAAHMIIIGBPBDBMNLHLKDMN
+```
+
+These represent the upper and lower four bits of each encrypted byte, using characters `A` through `P`.
+
+I decoded them using:
+
+```
+target = [    16 * (ord(a) - 65) + ord(b) - 65    for a, b in zip(s1, s2)]
+```
+
+## **3. Understanding the encryption**
+
+I added debugging statements to the Python interpreter to observe the stack and memory changes.
+
+I discovered that:
+
+- The required flag length is 32 characters.
+- The program performs four rounds of encryption (128 iterations).
+- Each iteration depends on neighbouring characters.
+- The encryption modifies its own instructions during execution.
+- It uses modulo 251 for its arithmetic.
+
+## **4. Reversing the encryption**
+
+Since 251 is a prime number, I could use modular multiplicative inverses to reverse the operations.
+
+Here is the complete solver:
+
+```
+import befungesrc = open("torsion.bf").read()g = befunge.load(src)target = [    16 * (g[2][i] - 65) + (g[3][i] - 65)    for i in range(1, 33)]a = 137ks = []# Reconstruct the internal statesfor i in range(128):    j = i % 32    b = (a + 3*j + i//32) % 79    a = (7*a + g[6+a%3+(a%3)//2][b]) % 251    ks.append(a)# Reverse the encryptionarr = target[:]for i in reversed(range(128)):    j = i % 32    p = arr[(j-1) % 32]    n = arr[(j+1) % 32]    m = 3 if i == 0 else 1 + p % 9    sign = 1 if i == 0 or p % 2 == 0 else -1    arr[j] = (        (arr[j] - sign*p*n - ks[i] - 63001)        * pow(m, -1, 251)    ) % 251flag = bytes(arr).decode()print(flag)print(befunge.run(src, flag))
+```
+
+## **5. Getting the flag**
+
+```
+python3 solve.py
+```
+
+Output:
+
+```
+Shaastra{s3lf_r3wr1t1ng_0pc0d3s}
+Correct!
+```
+
+Finally, I solved the challenge by reverse-engineering the self-modifying Befunge instructions and reversing their mathematical operations.
